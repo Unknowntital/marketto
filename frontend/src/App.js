@@ -1,0 +1,50 @@
+import "@/App.css";
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
+import { AuthProvider, useAuth } from "@/context/AuthContext";
+import AuthCallback from "@/components/AuthCallback";
+import Landing from "@/pages/Landing";
+import Login from "@/pages/Login";
+import Register from "@/pages/Register";
+import ForgotPassword from "@/pages/ForgotPassword";
+import ResetPassword from "@/pages/ResetPassword";
+import Dashboard from "@/pages/Dashboard";
+import OrderDetail from "@/pages/OrderDetail";
+import Shop from "@/pages/Shop";
+import BuyerOrder from "@/pages/BuyerOrder";
+
+function Protected({ children }) {
+  const { user, loading } = useAuth();
+  if (loading) return <div style={{ padding: 40 }}>Loading…</div>;
+  if (!user) return <Navigate to="/login" replace />;
+  return children;
+}
+
+function AppRoutes() {
+  const location = useLocation();
+  if (location.hash?.includes("session_id=")) return <AuthCallback />;
+  return (
+    <Routes>
+      <Route path="/" element={<Landing />} />
+      <Route path="/login" element={<Login />} />
+      <Route path="/register" element={<Register />} />
+      <Route path="/forgot-password" element={<ForgotPassword />} />
+      <Route path="/reset-password" element={<ResetPassword />} />
+      <Route path="/dashboard" element={<Protected><Dashboard /></Protected>} />
+      <Route path="/orders/:orderId" element={<Protected><OrderDetail /></Protected>} />
+      <Route path="/order/:orderId" element={<BuyerOrder />} />
+      <Route path="/:storeSlug" element={<Shop />} />
+    </Routes>
+  );
+}
+
+export default function App() {
+  return (
+    <div className="App">
+      <BrowserRouter>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </BrowserRouter>
+    </div>
+  );
+}
