@@ -50,3 +50,16 @@ Multi-vendor marketplace MVP. Each seller gets a shop at `/{storeSlug}`, lists p
 - P1: Real platform Razorpay subscription plan + webhook (needs Marketo account keys).
 - P1: Buyer accounts/login (currently guest via email link).
 - P2: Full UI/UX design pass (separate tool), image uploads (object storage), push notifications, product stock decrement on order.
+
+## 2026-06 — Marketing Landing Page (DONE)
+- Rewrote `/app/frontend/src/pages/Landing.js` as a full marketing homepage (Swiss-brutalist design: Cabinet Grotesk + Satoshi, orange #FF4F00 accent, hard borders/shadows, CSS-only entrance animations).
+- Sections: Hero (h1 + "Start Selling" CTA), How it works (3 steps w/ optimized Unsplash images, lazy-loaded), Why Marketo (0% commission / direct payments / free to start / own link), Premium teaser (Free ₹0 w/ ads, Pro ₹149/mo, Pro ₹999/yr), Social-proof placeholders (3 greyed stats + 3 greyed testimonial cards), "Visit a shop" slug form (preserved), Footer.
+- New: `components/SiteFooter.js`, `components/StaticPage.js`, `lib/useDocumentMeta.js`, stub pages `About.js` / `Terms.js` / `Privacy.js` / `Contact.js`, routes added in `App.js` ABOVE the catch-all `/:storeSlug`.
+- SEO: real title + meta description, OG/Twitter tags, canonical, per-page meta via `useDocumentMeta`, JSON-LD @graph (Organization, WebSite, Service w/ 3 offers, FAQPage) in `public/index.html`, per-stub-page JSON-LD (AboutPage/ContactPage/WebPage), `public/robots.txt`, `public/sitemap.xml`, `public/llms.txt` for AI search.
+- Tested: testing agent iteration_3.json — 14/14 frontend checks passed, 100%, no issues. Note: the preview host serves its own /robots.txt, overriding the bundled file (will apply on real domain deploy).
+
+### Backlog (unchanged)
+- P1 Order pagination on seller dashboard
+- P2 Low-stock alert emails
+- P2 Gate simulate-subscription test helpers behind admin flag
+- P2 Migrate Pro billing from one-time Orders API to Razorpay Subscriptions API

@@ -17,6 +17,40 @@ code {
         source-code-pro, Menlo, Monaco, Consolas, "Courier New", monospace;
 }
 
+.mk {
+    font-family: "Satoshi", ui-sans-serif, system-ui, sans-serif;
+}
+
+.mk-head {
+    font-family: "Cabinet Grotesk", "Satoshi", ui-sans-serif, sans-serif;
+}
+
+@keyframes mk-fade-up {
+    from {
+        opacity: 0;
+        transform: translateY(14px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.mk-in {
+    animation: mk-fade-up 0.45s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .mk-in {
+        animation: none;
+    }
+}
+
+.mk ::selection {
+    background: #ff4f00;
+    color: #fff;
+}
+
 @layer base {
     :root {
         --background: 0 0% 100%;

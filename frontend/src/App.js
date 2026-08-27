@@ -11,6 +11,10 @@ import Dashboard from "@/pages/Dashboard";
 import OrderDetail from "@/pages/OrderDetail";
 import Shop from "@/pages/Shop";
 import BuyerOrder from "@/pages/BuyerOrder";
+import About from "@/pages/About";
+import Terms from "@/pages/Terms";
+import Privacy from "@/pages/Privacy";
+import Contact from "@/pages/Contact";
 
 function Protected({ children }) {
   const { user, loading } = useAuth();
@@ -25,6 +29,10 @@ function AppRoutes() {
   return (
     <Routes>
       <Route path="/" element={<Landing />} />
+      <Route path="/about" element={<About />} />
+      <Route path="/terms" element={<Terms />} />
+      <Route path="/privacy" element={<Privacy />} />
+      <Route path="/contact" element={<Contact />} />
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
       <Route path="/forgot-password" element={<ForgotPassword />} />
