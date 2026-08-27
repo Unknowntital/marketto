@@ -69,3 +69,14 @@ Multi-vendor marketplace MVP. Each seller gets a shop at `/{storeSlug}`, lists p
 - Restyled `Login.js`, `Register.js`, `ForgotPassword.js`, `ResetPassword.js`. All original data-testids preserved. Added: password show/hide toggles, submit busy states ("Logging in…"), styled inline error/success alerts, real Google "G" SVG button, autocomplete attributes, per-page SEO meta, Terms/Privacy consent line on register.
 - Fixed pricing inconsistency: `MARKETO_PRO_MONTHLY_PRICE` in backend/.env was 199 while the landing page quotes ₹149 — now 149. Verified via GET /api/subscription -> plans.monthly = 149.
 - Verified: all four auth pages render, invalid-login error state shows, real owner login redirects to /dashboard.
+
+## 2026-06 — Seller Dashboard + Order Detail redesign (DONE)
+- New `components/Kit.js`: shared `Panel`, `Field`, `Btn`, `StatusPill`, `Note` primitives in the Swiss-brutalist system.
+- `pages/Dashboard.js` rewritten: sticky brand header with logout, h1 + intro, five bordered hard-shadow panels (Store settings w/ live shop link + Razorpay connection badge, Payment gateway, Products with dashed create-form + table, Orders with status filter and colour-coded StatusPills, Subscription with ₹149/mo and ₹999/yr plan cards + testing helpers demoted to small underlined links). All original data-testids preserved.
+- `pages/OrderDetail.js` rewritten: header w/ back link, big order id, status pill, Summary panel (buyer/total/itemised list/window), Delivery panel (ship → out-for-delivery → OTP entry w/ attempts counter), large countdown for the dispute window, dispute callout.
+- Bug fix: `OrderDetail.act()` now reloads in a `finally` block so the OTP attempts counter and lock flag stay in sync after a failed OTP.
+- Cleaned leftover TEST_* seed products from the demo store.
+- Tested: testing agent iteration_4.json — 12/12 scenarios passed incl. full order state machine (placed→paid→shipped→delivered_confirmed with OTP + live countdown), Razorpay connect/disconnect, product CRUD with option groups, subscription toggle, mobile 390px no overflow. Only finding was the OTP counter staleness, now fixed.
+
+### Remaining unstyled pages
+- `pages/Shop.js` (public shop page) and `pages/BuyerOrder.js` (buyer order tracking) are the last two pages still on the old plain layout.

@@ -1,16 +1,10 @@
 import { useEffect, useState, useCallback } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { ExternalLink, LogOut, Plus, Trash2, ShieldCheck, ShieldOff } from "lucide-react";
 import api, { formatApiError } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
-
-function Section({ title, children }) {
-  return (
-    <div style={{ border: "1px solid #ddd", borderRadius: 8, padding: 16, marginBottom: 16 }}>
-      <h3 style={{ marginTop: 0 }}>{title}</h3>
-      {children}
-    </div>
-  );
-}
+import { Panel, Field, Btn, StatusPill, Note } from "@/components/Kit";
+import { useDocumentMeta } from "@/lib/useDocumentMeta";
 
 function StoreSection({ store, onChange }) {
   const [form, setForm] = useState({ name: "", slug: "", acceptanceWindowMinutes: 120 });
@@ -34,30 +28,73 @@ function StoreSection({ store, onChange }) {
 
   if (!store) {
     return (
-      <Section title="Create your store">
-        <input data-testid="store-name" placeholder="Store name" value={form.name} onChange={upd("name")} />{" "}
-        <input data-testid="store-slug" placeholder="store-slug" value={form.slug} onChange={upd("slug")} />{" "}
-        <input data-testid="store-window" type="number" placeholder="Window (min)" value={form.acceptanceWindowMinutes} onChange={upd("acceptanceWindowMinutes")} style={{ width: 120 }} />{" "}
-        <button data-testid="store-create-btn" onClick={create}>Create store</button>
-        {err && <p style={{ color: "red" }}>{err}</p>}
-      </Section>
+      <Panel title="Create your store" testId="store-panel">
+        <p className="mb-4 text-sm text-[#525252]">Pick a handle — it becomes your public shop link.</p>
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Field label="Store name" data-testid="store-name" placeholder="Demo Store" value={form.name} onChange={upd("name")} />
+          <Field label="Handle" data-testid="store-slug" placeholder="demo-store" value={form.slug} onChange={upd("slug")} />
+          <Field
+            label="Acceptance window (min)"
+            data-testid="store-window"
+            type="number"
+            value={form.acceptanceWindowMinutes}
+            onChange={upd("acceptanceWindowMinutes")}
+          />
+        </div>
+        <div className="mt-5 flex flex-wrap items-center gap-3">
+          <Btn variant="primary" data-testid="store-create-btn" onClick={create}>Create store</Btn>
+        </div>
+        {err && <div className="mt-4"><Note tone="error">{err}</Note></div>}
+      </Panel>
     );
   }
 
   return (
-    <Section title="Store settings">
-      <p>
-        Shop URL: <Link to={`/${store.slug}`} data-testid="store-shop-link">/{store.slug}</Link>
-        {" "}| Razorpay: <b data-testid="store-razorpay-status">{store.razorpayConnected ? "connected" : "not connected"}</b>
-      </p>
-      <label>Name: </label>
-      <input data-testid="store-name-edit" value={store.name} onChange={(e) => onChange({ ...store, name: e.target.value }, true)} />{" "}
-      <label>Acceptance window (min): </label>
-      <input data-testid="store-window-edit" type="number" value={store.acceptanceWindowMinutes}
-        onChange={(e) => onChange({ ...store, acceptanceWindowMinutes: e.target.value }, true)} style={{ width: 100 }} />{" "}
-      <button data-testid="store-save-btn" onClick={save}>Save</button>
-      {err && <p style={{ color: "red" }}>{err}</p>}
-    </Section>
+    <Panel
+      title="Store settings"
+      testId="store-panel"
+      action={
+        <Link
+          to={`/${store.slug}`}
+          data-testid="store-shop-link"
+          className="inline-flex items-center gap-1.5 text-sm font-bold text-[#0A0A0A] transition-colors hover:text-[#FF4F00]"
+        >
+          /{store.slug} <ExternalLink className="h-3.5 w-3.5" />
+        </Link>
+      }
+    >
+      <div className="mb-5 flex flex-wrap items-center gap-2 text-sm">
+        <span className="text-[#525252]">Razorpay:</span>
+        <b
+          data-testid="store-razorpay-status"
+          className={`inline-flex items-center gap-1.5 border border-[#0A0A0A] px-2 py-0.5 text-xs font-bold uppercase tracking-wider ${
+            store.razorpayConnected ? "bg-[#E6F6EC] text-[#0B5227]" : "bg-[#FFE9E0] text-[#8A2200]"
+          }`}
+        >
+          {store.razorpayConnected ? <ShieldCheck className="h-3.5 w-3.5" /> : <ShieldOff className="h-3.5 w-3.5" />}
+          {store.razorpayConnected ? "connected" : "not connected"}
+        </b>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field
+          label="Store name"
+          data-testid="store-name-edit"
+          value={store.name}
+          onChange={(e) => onChange({ ...store, name: e.target.value }, true)}
+        />
+        <Field
+          label="Acceptance window (min)"
+          data-testid="store-window-edit"
+          type="number"
+          value={store.acceptanceWindowMinutes}
+          onChange={(e) => onChange({ ...store, acceptanceWindowMinutes: e.target.value }, true)}
+        />
+      </div>
+      <div className="mt-5">
+        <Btn variant="dark" data-testid="store-save-btn" onClick={save}>Save changes</Btn>
+      </div>
+      {err && <div className="mt-4"><Note tone="error">{err}</Note></div>}
+    </Panel>
   );
 }
 
@@ -84,17 +121,34 @@ function RazorpaySection({ onChange }) {
   const disconnect = async () => { await api.delete("/seller/razorpay"); load(); onChange(); };
 
   return (
-    <Section title="Payment gateway (Razorpay)">
-      <p data-testid="rp-status">
-        {rp?.connected ? `Connected (key ••••${rp.key_id_last4})` : "Not connected"}
+    <Panel
+      title="Payment gateway"
+      testId="razorpay-panel"
+      action={
+        <span
+          data-testid="rp-status"
+          className={`border border-[#0A0A0A] px-2 py-0.5 text-xs font-bold uppercase tracking-wider ${
+            rp?.connected ? "bg-[#E6F6EC] text-[#0B5227]" : "bg-neutral-100 text-neutral-700"
+          }`}
+        >
+          {rp?.connected ? `Connected ••••${rp.key_id_last4}` : "Not connected"}
+        </span>
+      }
+    >
+      <p className="mb-4 text-sm text-[#525252]">
+        Buyers pay into your own Razorpay account. Your secret key is encrypted at rest and never shown again.
       </p>
-      <input data-testid="rp-key-id" placeholder="Razorpay Key ID" value={form.key_id} onChange={upd("key_id")} />{" "}
-      <input data-testid="rp-key-secret" placeholder="Razorpay Key Secret" value={form.key_secret} onChange={upd("key_secret")} />{" "}
-      <input data-testid="rp-webhook-secret" placeholder="Webhook secret (optional)" value={form.webhook_secret} onChange={upd("webhook_secret")} />{" "}
-      <button data-testid="rp-save-btn" onClick={save}>Connect</button>{" "}
-      {rp?.connected && <button data-testid="rp-disconnect-btn" onClick={disconnect}>Disconnect</button>}
-      {msg && <p style={{ color: "green" }}>{msg}</p>}
-    </Section>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Field label="Key ID" data-testid="rp-key-id" placeholder="rzp_test_xxx" value={form.key_id} onChange={upd("key_id")} />
+        <Field label="Key secret" data-testid="rp-key-secret" placeholder="••••••••" value={form.key_secret} onChange={upd("key_secret")} />
+        <Field label="Webhook secret (optional)" data-testid="rp-webhook-secret" placeholder="optional" value={form.webhook_secret} onChange={upd("webhook_secret")} />
+      </div>
+      <div className="mt-5 flex flex-wrap gap-3">
+        <Btn variant="primary" data-testid="rp-save-btn" onClick={save}>Connect</Btn>
+        {rp?.connected && <Btn variant="danger" data-testid="rp-disconnect-btn" onClick={disconnect}>Disconnect</Btn>}
+      </div>
+      {msg && <div className="mt-4"><Note tone={msg.toLowerCase().includes("saved") ? "success" : "error"}>{msg}</Note></div>}
+    </Panel>
   );
 }
 
@@ -139,44 +193,97 @@ function ProductsSection({ hasStore }) {
   };
   const del = async (id) => { await api.delete(`/products/${id}`); load(); };
 
-  if (!hasStore) return <Section title="Products"><p>Create a store first.</p></Section>;
+  if (!hasStore) {
+    return (
+      <Panel title="Products" testId="products-panel">
+        <p className="text-sm text-[#525252]">Create a store first.</p>
+      </Panel>
+    );
+  }
 
   return (
-    <Section title="Products">
-      <div style={{ marginBottom: 12 }}>
-        <input data-testid="product-title" placeholder="Title" value={form.title} onChange={upd("title")} />{" "}
-        <input data-testid="product-price" placeholder="Price" type="number" value={form.price} onChange={upd("price")} style={{ width: 90 }} />{" "}
-        <input data-testid="product-stock" placeholder="Stock (opt)" type="number" value={form.stock} onChange={upd("stock")} style={{ width: 90 }} />{" "}
-        <input data-testid="product-desc" placeholder="Description" value={form.description} onChange={upd("description")} />
-        <div style={{ marginTop: 8 }}>
-          <button data-testid="add-group-btn" onClick={addGroup}>+ Option group</button>
+    <Panel
+      title="Products"
+      testId="products-panel"
+      action={<span className="text-xs font-bold uppercase tracking-widest text-[#525252]">{products.length} listed</span>}
+    >
+      <div className="border-2 border-dashed border-neutral-300 p-4 sm:p-5">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <Field label="Title" data-testid="product-title" placeholder="Cotton T-Shirt" value={form.title} onChange={upd("title")} />
+          <Field label="Price (₹)" data-testid="product-price" type="number" placeholder="600" value={form.price} onChange={upd("price")} />
+          <Field label="Stock (optional)" data-testid="product-stock" type="number" placeholder="10" value={form.stock} onChange={upd("stock")} />
+          <Field label="Description" data-testid="product-desc" placeholder="Short description" value={form.description} onChange={upd("description")} />
+        </div>
+
+        <div className="mt-4">
+          <Btn data-testid="add-group-btn" onClick={addGroup}>
+            <Plus className="h-4 w-4" /> Option group
+          </Btn>
           {groups.map((g, i) => (
-            <div key={i} style={{ marginTop: 4 }}>
-              <input data-testid={`group-name-${i}`} placeholder="Group name (e.g. Size)" value={g.name} onChange={updGroup(i, "name")} />{" "}
-              <input data-testid={`group-options-${i}`} style={{ width: 320 }}
-                placeholder="label|priceDelta|stock, e.g. S|0|10, L|50|8" value={g.optionsText} onChange={updGroup(i, "optionsText")} />
+            <div key={i} className="mt-3 grid gap-3 sm:grid-cols-3">
+              <Field
+                label={`Group ${i + 1} name`}
+                data-testid={`group-name-${i}`}
+                placeholder="Size"
+                value={g.name}
+                onChange={updGroup(i, "name")}
+              />
+              <div className="sm:col-span-2">
+                <Field
+                  label="Options — label|priceDelta|stock, comma separated"
+                  data-testid={`group-options-${i}`}
+                  placeholder="S|0|10, L|50|8"
+                  value={g.optionsText}
+                  onChange={updGroup(i, "optionsText")}
+                />
+              </div>
             </div>
           ))}
         </div>
-        <button data-testid="product-create-btn" onClick={create} style={{ marginTop: 8 }}>Add product</button>
-        {err && <p style={{ color: "red" }}>{err}</p>}
+
+        <div className="mt-5">
+          <Btn variant="primary" data-testid="product-create-btn" onClick={create}>Add product</Btn>
+        </div>
+        {err && <div className="mt-4"><Note tone="error">{err}</Note></div>}
       </div>
-      <table data-testid="products-table" style={{ borderCollapse: "collapse", width: "100%" }}>
-        <thead><tr><th align="left">Title</th><th>Price</th><th>Options</th><th></th></tr></thead>
-        <tbody>
-          {products.map((p) => (
-            <tr key={p.product_id} data-testid={`product-row-${p.product_id}`}>
-              <td>{p.title}</td>
-              <td align="center">₹{p.price}</td>
-              <td align="center">{(p.optionGroups || []).map((g) => g.name).join(", ") || "—"}</td>
-              <td align="center"><button data-testid={`product-del-${p.product_id}`} onClick={() => del(p.product_id)}>Delete</button></td>
+
+      <div className="mt-6 overflow-x-auto">
+        <table data-testid="products-table" className="w-full min-w-[520px] border-collapse text-sm">
+          <thead>
+            <tr className="border-b-2 border-[#0A0A0A] text-left text-xs font-bold uppercase tracking-widest text-[#525252]">
+              <th className="py-2 pr-3">Title</th>
+              <th className="py-2 pr-3">Price</th>
+              <th className="py-2 pr-3">Options</th>
+              <th className="py-2" />
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </Section>
+          </thead>
+          <tbody>
+            {products.map((p) => (
+              <tr key={p.product_id} data-testid={`product-row-${p.product_id}`} className="border-b border-[#E5E5E5]">
+                <td className="py-3 pr-3 font-medium">{p.title}</td>
+                <td className="py-3 pr-3">₹{p.price}</td>
+                <td className="py-3 pr-3 text-[#525252]">{(p.optionGroups || []).map((g) => g.name).join(", ") || "—"}</td>
+                <td className="py-3 text-right">
+                  <button
+                    data-testid={`product-del-${p.product_id}`}
+                    onClick={() => del(p.product_id)}
+                    aria-label={`Delete ${p.title}`}
+                    className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#8A2200] transition-colors hover:text-[#FF4F00]"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> Delete
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {products.length === 0 && <p className="pt-4 text-sm text-[#525252]">No products yet.</p>}
+      </div>
+    </Panel>
   );
 }
+
+const STATUSES = ["placed", "paid", "shipped", "delivered_pending_otp", "delivered_confirmed", "completed", "disputed"];
 
 function OrdersSection() {
   const [orders, setOrders] = useState([]);
@@ -188,34 +295,59 @@ function OrdersSection() {
   useEffect(() => { load(); }, [load]);
 
   return (
-    <Section title="Orders">
-      <label>Filter: </label>
-      <select data-testid="orders-filter" value={filter} onChange={(e) => setFilter(e.target.value)}>
-        <option value="">All</option>
-        <option value="placed">placed</option>
-        <option value="paid">paid</option>
-        <option value="shipped">shipped</option>
-        <option value="delivered_pending_otp">delivered_pending_otp</option>
-        <option value="delivered_confirmed">delivered_confirmed</option>
-        <option value="completed">completed</option>
-        <option value="disputed">disputed</option>
-      </select>
-      <table data-testid="orders-table" style={{ borderCollapse: "collapse", width: "100%", marginTop: 12 }}>
-        <thead><tr><th align="left">Order</th><th>Buyer</th><th>Amount</th><th>Status</th><th></th></tr></thead>
-        <tbody>
-          {orders.map((o) => (
-            <tr key={o.order_id} data-testid={`order-row-${o.order_id}`}>
-              <td>{o.order_id}</td>
-              <td align="center">{o.buyerName}</td>
-              <td align="center">₹{o.amount}</td>
-              <td align="center"><span data-testid={`order-status-${o.order_id}`}>{o.status}</span></td>
-              <td align="center"><Link to={`/orders/${o.order_id}`} data-testid={`order-open-${o.order_id}`}>Open</Link></td>
-            </tr>
+    <Panel
+      title="Orders"
+      testId="orders-panel"
+      action={
+        <select
+          data-testid="orders-filter"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          className="border-2 border-[#0A0A0A] bg-white px-3 py-1.5 text-sm font-medium outline-none focus:border-[#FF4F00]"
+        >
+          <option value="">All statuses</option>
+          {STATUSES.map((s) => (
+            <option key={s} value={s}>{s.replace(/_/g, " ")}</option>
           ))}
-        </tbody>
-      </table>
-      {orders.length === 0 && <p data-testid="orders-empty">No orders yet.</p>}
-    </Section>
+        </select>
+      }
+    >
+      <div className="overflow-x-auto">
+        <table data-testid="orders-table" className="w-full min-w-[620px] border-collapse text-sm">
+          <thead>
+            <tr className="border-b-2 border-[#0A0A0A] text-left text-xs font-bold uppercase tracking-widest text-[#525252]">
+              <th className="py-2 pr-3">Order</th>
+              <th className="py-2 pr-3">Buyer</th>
+              <th className="py-2 pr-3">Amount</th>
+              <th className="py-2 pr-3">Status</th>
+              <th className="py-2" />
+            </tr>
+          </thead>
+          <tbody>
+            {orders.map((o) => (
+              <tr key={o.order_id} data-testid={`order-row-${o.order_id}`} className="border-b border-[#E5E5E5]">
+                <td className="py-3 pr-3 font-mono text-xs">{o.order_id}</td>
+                <td className="py-3 pr-3">{o.buyerName}</td>
+                <td className="py-3 pr-3 font-bold">₹{o.amount}</td>
+                <td className="py-3 pr-3">
+                  <StatusPill status={o.status} data-testid={`order-status-${o.order_id}`} />
+                </td>
+                <td className="py-3 text-right">
+                  <Link
+                    to={`/orders/${o.order_id}`}
+                    data-testid={`order-open-${o.order_id}`}
+                    className="text-xs font-bold uppercase tracking-wider transition-colors hover:text-[#FF4F00]"
+                  >
+                    Open →
+                  </Link>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {orders.length === 0 && <p data-testid="orders-empty" className="pt-4 text-sm text-[#525252]">No orders yet.</p>}
+    </Panel>
   );
 }
 
@@ -275,25 +407,70 @@ function SubscriptionSection({ user, onChange }) {
     load(); onChange();
   };
 
+  const active = (sub?.subscriptionStatus || user.subscriptionStatus) === "active";
+
   return (
-    <Section title="Subscription">
-      <p>Current: <b data-testid="sub-status">{sub?.subscriptionStatus || user.subscriptionStatus}</b></p>
-      <p><b>{sub?.premiumTier}</b>: ₹{sub?.plans?.monthly}/month or ₹{sub?.plans?.yearly}/year · Free tier: <b>{sub?.freeTier}</b></p>
+    <Panel
+      title="Subscription"
+      testId="subscription-panel"
+      action={
+        <span
+          data-testid="sub-status"
+          className={`border border-[#0A0A0A] px-2 py-0.5 text-xs font-bold uppercase tracking-wider ${
+            active ? "bg-[#0A0A0A] text-white" : "bg-neutral-100 text-neutral-700"
+          }`}
+        >
+          {sub?.subscriptionStatus || user.subscriptionStatus}
+        </span>
+      }
+    >
+      <p className="text-sm text-[#525252]">
+        <b className="text-[#0A0A0A]">{sub?.premiumTier}</b> removes ads from your shop — ₹{sub?.plans?.monthly}/month or ₹
+        {sub?.plans?.yearly}/year. Free tier: <b className="text-[#0A0A0A]">{sub?.freeTier}</b>.
+      </p>
+
       {sub?.billingConfigured ? (
-        <div>
-          <button data-testid="sub-monthly-btn" onClick={() => subscribe("monthly")}>Subscribe ₹{sub?.plans?.monthly}/mo</button>{" "}
-          <button data-testid="sub-yearly-btn" onClick={() => subscribe("yearly")}>Subscribe ₹{sub?.plans?.yearly}/yr</button>
+        <div className="mt-5 grid gap-4 sm:grid-cols-2">
+          <div className="border-2 border-[#0A0A0A] p-5">
+            <p className="mk-head text-2xl font-black tracking-tighter">₹{sub?.plans?.monthly}<span className="ml-1 text-sm font-medium tracking-normal text-[#525252]">/month</span></p>
+            <p className="mt-1 text-sm text-[#525252]">Ad-free, cancel anytime</p>
+            <div className="mt-4">
+              <Btn variant="ghost" data-testid="sub-monthly-btn" onClick={() => subscribe("monthly")}>Go monthly</Btn>
+            </div>
+          </div>
+          <div className="border-2 border-[#0A0A0A] bg-[#0A0A0A] p-5 text-white">
+            <p className="mk-head text-2xl font-black tracking-tighter">₹{sub?.plans?.yearly}<span className="ml-1 text-sm font-medium tracking-normal text-neutral-400">/year</span></p>
+            <p className="mt-1 text-sm text-neutral-300">Best value — ad-free all year</p>
+            <div className="mt-4">
+              <Btn variant="primary" data-testid="sub-yearly-btn" onClick={() => subscribe("yearly")}>Go yearly</Btn>
+            </div>
+          </div>
         </div>
       ) : (
-        <p style={{ color: "#b60" }} data-testid="billing-not-configured">Live billing not configured yet (platform Razorpay keys pending).</p>
+        <div className="mt-4">
+          <Note data-testid="billing-not-configured">Live billing not configured yet (platform Razorpay keys pending).</Note>
+        </div>
       )}
-      <div style={{ marginTop: 8, fontSize: 12, color: "#888" }}>
-        Testing helpers:{" "}
-        <button data-testid="sub-activate-btn" onClick={() => simulate("active")}>simulate active</button>{" "}
-        <button data-testid="sub-cancel-btn" onClick={() => simulate("inactive")}>simulate inactive</button>
+
+      <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-[#E5E5E5] pt-4">
+        <span className="text-xs font-bold uppercase tracking-widest text-neutral-400">Testing helpers</span>
+        <button
+          data-testid="sub-activate-btn"
+          onClick={() => simulate("active")}
+          className="text-xs font-bold uppercase tracking-wider text-neutral-500 underline transition-colors hover:text-[#FF4F00]"
+        >
+          simulate active
+        </button>
+        <button
+          data-testid="sub-cancel-btn"
+          onClick={() => simulate("inactive")}
+          className="text-xs font-bold uppercase tracking-wider text-neutral-500 underline transition-colors hover:text-[#FF4F00]"
+        >
+          simulate inactive
+        </button>
       </div>
-      {msg && <p style={{ color: "green" }}>{msg}</p>}
-    </Section>
+      {msg && <div className="mt-4"><Note tone="success">{msg}</Note></div>}
+    </Panel>
   );
 }
 
@@ -301,6 +478,12 @@ export default function Dashboard() {
   const { user, logout, checkAuth } = useAuth();
   const [store, setStore] = useState(null);
   const navigate = useNavigate();
+
+  useDocumentMeta({
+    title: "Seller Dashboard | Marketo",
+    description: "Manage your Marketo shop, products, orders and payouts.",
+    path: "/dashboard",
+  });
 
   const loadStore = useCallback(async (updated, localOnly) => {
     if (localOnly) { setStore(updated); return; }
@@ -312,19 +495,40 @@ export default function Dashboard() {
   if (!user) return null;
 
   return (
-    <div style={{ maxWidth: 900, margin: "0 auto", padding: 24, fontFamily: "Arial, sans-serif" }} data-testid="dashboard">
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <h2>Seller Dashboard</h2>
-        <div>
-          <span data-testid="dashboard-user">{user.email}</span>{" "}
-          <button data-testid="logout-btn" onClick={async () => { await logout(); navigate("/login"); }}>Logout</button>
+    <div className="mk min-h-screen bg-[#FAFAFA] text-[#0A0A0A]" data-testid="dashboard">
+      <header className="sticky top-0 z-50 border-b-2 border-[#0A0A0A] bg-white">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-5 py-3.5 md:px-8">
+          <Link to="/" className="mk-head text-lg font-black tracking-tighter" data-testid="dashboard-brand-logo">
+            MARKETO<span className="text-[#FF4F00]">.</span>
+          </Link>
+          <div className="flex items-center gap-3">
+            <span data-testid="dashboard-user" className="hidden text-sm text-[#525252] sm:inline">{user.email}</span>
+            <Btn
+              variant="ghost"
+              data-testid="logout-btn"
+              onClick={async () => { await logout(); navigate("/login"); }}
+            >
+              <LogOut className="h-4 w-4" /> Logout
+            </Btn>
+          </div>
         </div>
-      </div>
-      <StoreSection store={store} onChange={loadStore} />
-      <RazorpaySection onChange={loadStore} />
-      <ProductsSection hasStore={!!store} />
-      <OrdersSection />
-      <SubscriptionSection user={user} onChange={checkAuth} />
+      </header>
+
+      <main className="mx-auto max-w-6xl px-5 py-10 md:px-8 md:py-14">
+        <h1 className="mk-head text-3xl font-black tracking-tighter sm:text-4xl">Seller dashboard</h1>
+        <p className="mt-3 text-sm text-[#525252] sm:hidden">{user.email}</p>
+        <p className="mt-3 max-w-xl text-sm leading-relaxed text-[#525252]">
+          Your shop, products, orders and payout settings in one place.
+        </p>
+
+        <div className="mt-10 space-y-8">
+          <StoreSection store={store} onChange={loadStore} />
+          <RazorpaySection onChange={loadStore} />
+          <ProductsSection hasStore={!!store} />
+          <OrdersSection />
+          <SubscriptionSection user={user} onChange={checkAuth} />
+        </div>
+      </main>
     </div>
   );
 }
