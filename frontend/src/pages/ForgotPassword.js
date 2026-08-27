@@ -1,35 +1,64 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import api, { formatApiError } from "@/lib/api";
+import AuthShell, { AuthField, AuthSubmit, AuthAlert } from "@/components/AuthShell";
+import { useDocumentMeta } from "@/lib/useDocumentMeta";
 
 export default function ForgotPassword() {
   const [email, setEmail] = useState("");
+  const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
+
+  useDocumentMeta({
+    title: "Reset your password | Marketo",
+    description: "Request a password reset link for your Marketo seller account.",
+    path: "/forgot-password",
+  });
 
   const submit = async (e) => {
     e.preventDefault();
     setError("");
     setMsg("");
+    setBusy(true);
     try {
       const { data } = await api.post("/auth/forgot-password", { email });
       setMsg(data.message || "If that email exists, a reset link was sent.");
     } catch (err) {
       setError(formatApiError(err.response?.data?.detail) || err.message);
+    } finally {
+      setBusy(false);
     }
   };
 
   return (
-    <div style={{ maxWidth: 400, margin: "40px auto", fontFamily: "Arial, sans-serif" }} data-testid="forgot-page">
-      <h2>Forgot Password</h2>
-      <form onSubmit={submit}>
-        <input data-testid="forgot-email" type="email" placeholder="Email" value={email}
-          onChange={(e) => setEmail(e.target.value)} style={{ display: "block", width: "100%", marginBottom: 8 }} required />
-        <button data-testid="forgot-submit" type="submit">Send reset link</button>
+    <AuthShell
+      testId="forgot-page"
+      title="Forgot password"
+      subtitle="Enter your email and we'll send a link to set a new password."
+    >
+      <form onSubmit={submit} className="space-y-5">
+        <AuthField
+          label="Email"
+          data-testid="forgot-email"
+          type="email"
+          autoComplete="email"
+          placeholder="you@example.com"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          required
+        />
+        {msg && <AuthAlert tone="success" data-testid="forgot-msg">{msg}</AuthAlert>}
+        {error && <AuthAlert data-testid="forgot-error">{error}</AuthAlert>}
+        <AuthSubmit data-testid="forgot-submit" type="submit" disabled={busy}>
+          {busy ? "Sending…" : "Send reset link"}
+        </AuthSubmit>
       </form>
-      {msg && <p data-testid="forgot-msg" style={{ color: "green" }}>{msg}</p>}
-      {error && <p style={{ color: "red" }}>{error}</p>}
-      <p style={{ marginTop: 12 }}><Link to="/login">Back to login</Link></p>
-    </div>
+      <p className="mt-6 border-t border-[#E5E5E5] pt-5 text-sm">
+        <Link to="/login" data-testid="back-to-login" className="font-bold transition-colors hover:text-[#FF4F00]">
+          ← Back to login
+        </Link>
+      </p>
+    </AuthShell>
   );
 }

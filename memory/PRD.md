@@ -63,3 +63,9 @@ Multi-vendor marketplace MVP. Each seller gets a shop at `/{storeSlug}`, lists p
 - P2 Low-stock alert emails
 - P2 Gate simulate-subscription test helpers behind admin flag
 - P2 Migrate Pro billing from one-time Orders API to Razorpay Subscriptions API
+
+## 2026-06 — Auth UI/UX (DONE)
+- New `components/AuthShell.js`: split-screen auth layout matching the landing page (black value-prop panel on lg+, brutalist bordered form card with hard shadow). Exports shared `AuthField`, `AuthSubmit`, `AuthAlert`.
+- Restyled `Login.js`, `Register.js`, `ForgotPassword.js`, `ResetPassword.js`. All original data-testids preserved. Added: password show/hide toggles, submit busy states ("Logging in…"), styled inline error/success alerts, real Google "G" SVG button, autocomplete attributes, per-page SEO meta, Terms/Privacy consent line on register.
+- Fixed pricing inconsistency: `MARKETO_PRO_MONTHLY_PRICE` in backend/.env was 199 while the landing page quotes ₹149 — now 149. Verified via GET /api/subscription -> plans.monthly = 149.
+- Verified: all four auth pages render, invalid-login error state shows, real owner login redirects to /dashboard.
