@@ -26,8 +26,17 @@ export default function Shop() {
     const sel = selections[p.product_id] || {};
     for (const g of p.optionGroups || []) {
       if (!sel[g.name]) { alert(`Pick ${g.name}`); return; }
+      const opt = g.options.find((o) => o.label === sel[g.name]);
+      if (opt && opt.stock === 0) { alert(`${g.name} ${opt.label} is out of stock`); return; }
     }
     setCart([...cart, { productId: p.product_id, title: p.title, quantity: 1, optionSelections: sel }]);
+  };
+
+  const isSoldOut = (p) => {
+    if (p.stock === 0) return true;
+    if ((p.optionGroups || []).length && p.optionGroups.every((g) => g.options.every((o) => o.stock === 0)))
+      return true;
+    return false;
   };
 
   const checkout = async () => {
@@ -55,6 +64,11 @@ export default function Shop() {
         {shop.products.map((p) => (
           <div key={p.product_id} style={{ border: "1px solid #ddd", padding: 12, borderRadius: 8 }} data-testid={`shop-product-${p.product_id}`}>
             <b>{p.title}</b> — ₹{p.price}
+            {p.stock != null && p.optionGroups.length === 0 && (
+              <span data-testid={`stock-${p.product_id}`} style={{ marginLeft: 8, color: p.stock === 0 ? "#c00" : "#0a0" }}>
+                {p.stock === 0 ? "Out of stock" : `${p.stock} in stock`}
+              </span>
+            )}
             <p style={{ color: "#666", margin: "4px 0" }}>{p.description}</p>
             {(p.optionGroups || []).map((g) => (
               <div key={g.name}>
@@ -64,12 +78,16 @@ export default function Shop() {
                   onChange={(e) => pickOption(p.product_id, g.name, e.target.value)}>
                   <option value="">Select</option>
                   {g.options.map((o) => (
-                    <option key={o.label} value={o.label}>{o.label}{o.priceDelta ? ` (+₹${o.priceDelta})` : ""}</option>
+                    <option key={o.label} value={o.label} disabled={o.stock === 0}>
+                      {o.label}{o.priceDelta ? ` (+₹${o.priceDelta})` : ""}{o.stock === 0 ? " — sold out" : o.stock != null ? ` (${o.stock} left)` : ""}
+                    </option>
                   ))}
                 </select>
               </div>
             ))}
-            <button data-testid={`add-cart-${p.product_id}`} onClick={() => addToCart(p)} style={{ marginTop: 6 }}>Add to cart</button>
+            <button data-testid={`add-cart-${p.product_id}`} onClick={() => addToCart(p)} disabled={isSoldOut(p)} style={{ marginTop: 6 }}>
+              {isSoldOut(p) ? "Sold out" : "Add to cart"}
+            </button>
           </div>
         ))}
       </div>

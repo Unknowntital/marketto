@@ -228,19 +228,70 @@ function SubscriptionSection({ user, onChange }) {
   }, []);
   useEffect(() => { load(); }, [load]);
 
-  const toggle = async (status) => {
+  const loadScript = () =>
+    new Promise((res) => {
+      if (window.Razorpay) return res(true);
+      const s = document.createElement("script");
+      s.src = "https://checkout.razorpay.com/v1/checkout.js";
+      s.onload = () => res(true);
+      s.onerror = () => res(false);
+      document.body.appendChild(s);
+    });
+
+  const subscribe = async (interval) => {
     setMsg("");
+    try {
+      const { data } = await api.post("/subscription/create", { interval });
+      const ok = await loadScript();
+      if (!ok) { setMsg("Could not load Razorpay checkout."); return; }
+      const base = { key: data.keyId, name: "Marketo", description: `${data.tier} (${interval})`,
+        prefill: { email: user.email, name: user.name } };
+      let options;
+      if (data.mode === "subscription") {
+        options = { ...base, subscription_id: data.subscriptionId,
+          handler: () => { setMsg("Subscription authorized — activating shortly."); setTimeout(() => { load(); onChange(); }, 3000); } };
+      } else {
+        options = { ...base, order_id: data.orderId, amount: data.amount * 100, currency: data.currency,
+          handler: async (res) => {
+            try {
+              await api.post("/subscription/verify-payment", {
+                razorpay_order_id: res.razorpay_order_id,
+                razorpay_payment_id: res.razorpay_payment_id,
+                razorpay_signature: res.razorpay_signature,
+              });
+              setMsg(`${data.tier} is now active!`);
+              load(); onChange();
+            } catch (e) { setMsg(formatApiError(e.response?.data?.detail)); }
+          } };
+      }
+      const rz = new window.Razorpay(options);
+      rz.open();
+    } catch (e) { setMsg(formatApiError(e.response?.data?.detail)); }
+  };
+
+  const simulate = async (status) => {
     await api.post("/subscription/simulate", { status });
-    setMsg(`Subscription set to ${status} (MOCKED webhook).`);
+    setMsg(`(test) subscription set to ${status}`);
     load(); onChange();
   };
 
   return (
     <Section title="Subscription">
       <p>Current: <b data-testid="sub-status">{sub?.subscriptionStatus || user.subscriptionStatus}</b></p>
-      <p>Paid ad-free tier: <b>{sub?.premiumTier}</b> · Free ad-supported tier: <b>{sub?.freeTier}</b></p>
-      <button data-testid="sub-activate-btn" onClick={() => toggle("active")}>Go {sub?.premiumTier} (mock pay)</button>{" "}
-      <button data-testid="sub-cancel-btn" onClick={() => toggle("inactive")}>Cancel subscription</button>
+      <p><b>{sub?.premiumTier}</b>: ₹{sub?.plans?.monthly}/month or ₹{sub?.plans?.yearly}/year · Free tier: <b>{sub?.freeTier}</b></p>
+      {sub?.billingConfigured ? (
+        <div>
+          <button data-testid="sub-monthly-btn" onClick={() => subscribe("monthly")}>Subscribe ₹{sub?.plans?.monthly}/mo</button>{" "}
+          <button data-testid="sub-yearly-btn" onClick={() => subscribe("yearly")}>Subscribe ₹{sub?.plans?.yearly}/yr</button>
+        </div>
+      ) : (
+        <p style={{ color: "#b60" }} data-testid="billing-not-configured">Live billing not configured yet (platform Razorpay keys pending).</p>
+      )}
+      <div style={{ marginTop: 8, fontSize: 12, color: "#888" }}>
+        Testing helpers:{" "}
+        <button data-testid="sub-activate-btn" onClick={() => simulate("active")}>simulate active</button>{" "}
+        <button data-testid="sub-cancel-btn" onClick={() => simulate("inactive")}>simulate inactive</button>
+      </div>
       {msg && <p style={{ color: "green" }}>{msg}</p>}
     </Section>
   );

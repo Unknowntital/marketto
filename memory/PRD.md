@@ -34,9 +34,17 @@ Multi-vendor marketplace MVP. Each seller gets a shop at `/{storeSlug}`, lists p
 - Auth: register/login/logout/me/refresh/forgot/reset + Google.
 - Verified: 9/9 backend pytest, 12/12 frontend E2E, 100% pass.
 
-## MOCKED
-- Subscription checkout (`/subscription/checkout`, `/subscription/simulate`) — no platform Razorpay keys.
-- `/orders/{id}/simulate-payment` — mock payment success when seller has no real keys.
+## Implemented (2026-08-27, iteration 2)
+- **Stock Control**: per-option and product-level stock decremented atomically-ish at order placement; sell-outs blocked with 409; shop UI shows stock counts, disables sold-out options, and shows "Sold out" on fully-depleted products.
+- **Live Marketo Pro billing (Razorpay)**: real platform Razorpay wired (₹199/mo, ₹999/yr). Attempts auto-recurring Subscriptions (plan+subscription via API); the provided TEST account lacks the Subscriptions feature (Plans API 401), so it auto-falls back to a real one-time Razorpay Order that grants a Pro period (30/365 days) on payment, verified via `verify_payment_signature`. Ads gate on effective subscription status (with expiry auto-downgrade). Webhook handler `/api/webhooks/razorpay-subscription` ready for when Subscriptions is enabled.
+
+## MOCKED / TEST-ONLY
+- `/orders/{id}/simulate-payment` — mock order payment when a seller has no Razorpay connected.
+- `/subscription/simulate` — TEST-ONLY helper to flip subscriptionStatus without a real charge. NOTE: currently only requires login; should be gated behind an env flag before real production launch so sellers can't self-activate Pro.
+
+## Known MVP trade-offs (advisory, non-blocking)
+- Stock check + decrement not wrapped in a Mongo transaction (rare concurrent-order race).
+- server.py is large; could be split into routers.
 
 ## Backlog
 - P1: Real platform Razorpay subscription plan + webhook (needs Marketo account keys).

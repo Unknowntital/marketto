@@ -10,6 +10,7 @@ import uuid
 import logging
 import hashlib
 import hmac
+import asyncio
 from datetime import datetime, timezone, timedelta
 from typing import List, Optional, Dict
 
@@ -152,6 +153,16 @@ class DisputeIn(BaseModel):
 
 class SubSimIn(BaseModel):
     status: str  # active | inactive
+
+
+class SubCreateIn(BaseModel):
+    interval: str  # monthly | yearly
+
+
+class PayVerifyIn(BaseModel):
+    razorpay_order_id: str
+    razorpay_payment_id: str
+    razorpay_signature: str
 
 
 # ======================= Auth helpers =======================
@@ -380,6 +391,17 @@ async def update_store(body: StoreUpdateIn, user=Depends(get_current_user)):
     return await get_my_store(user)
 
 
+async def effective_sub_status(seller: dict) -> str:
+    """Downgrade to inactive when a one-time Pro period has expired."""
+    status = seller.get("subscriptionStatus", "inactive")
+    exp = seller.get("subscriptionExpiresAt")
+    if status == "active" and exp and parse_dt(exp) < now():
+        await db.users.update_one({"user_id": seller["user_id"]},
+                                  {"$set": {"subscriptionStatus": "inactive"}})
+        return "inactive"
+    return status
+
+
 @api.get("/shop/{slug}")
 async def public_shop(slug: str):
     store = await db.stores.find_one({"slug": slug.lower()}, {"_id": 0})
@@ -389,7 +411,7 @@ async def public_shop(slug: str):
     products = await db.products.find(
         {"storeSlug": slug.lower(), "active": True}, {"_id": 0}
     ).to_list(500)
-    sub_status = (seller or {}).get("subscriptionStatus", "inactive")
+    sub_status = await effective_sub_status(seller) if seller else "inactive"
     return {
         "store": {"name": store["name"], "slug": store["slug"]},
         "products": products,
@@ -494,11 +516,20 @@ async def create_order(body: OrderIn):
         raise HTTPException(status_code=404, detail="Store not found")
     items = []
     total = 0.0
+    prod_cache = {}
+    demand = {}  # product_id -> {"product_qty": int, "options": {group: {label: qty}}}
     for it in body.items:
-        prod = await db.products.find_one({"product_id": it.productId, "active": True}, {"_id": 0})
-        if not prod or prod["storeSlug"] != store["slug"]:
-            raise HTTPException(status_code=400, detail=f"Invalid product {it.productId}")
+        if it.quantity < 1:
+            raise HTTPException(status_code=400, detail="Quantity must be at least 1")
+        prod = prod_cache.get(it.productId)
+        if prod is None:
+            prod = await db.products.find_one({"product_id": it.productId, "active": True}, {"_id": 0})
+            if not prod or prod["storeSlug"] != store["slug"]:
+                raise HTTPException(status_code=400, detail=f"Invalid product {it.productId}")
+            prod_cache[it.productId] = prod
         unit = float(prod["price"])
+        d = demand.setdefault(it.productId, {"product_qty": 0, "options": {}})
+        d["product_qty"] += it.quantity
         for g in prod.get("optionGroups", []):
             gname = g["name"]
             if gname not in it.optionSelections:
@@ -507,11 +538,45 @@ async def create_order(body: OrderIn):
             if not chosen:
                 raise HTTPException(status_code=400, detail=f"Invalid option for {gname}")
             unit += float(chosen.get("priceDelta") or 0)
+            d["options"].setdefault(gname, {})
+            d["options"][gname][chosen["label"]] = d["options"][gname].get(chosen["label"], 0) + it.quantity
         line_total = unit * it.quantity
         total += line_total
         items.append({"productId": it.productId, "title": prod["title"],
                       "optionSelections": it.optionSelections, "quantity": it.quantity,
                       "unitPrice": unit})
+
+    # Stock check (block sell-outs). stock=None means unlimited.
+    for pid, need in demand.items():
+        prod = prod_cache[pid]
+        if prod.get("stock") is not None and need["product_qty"] > prod["stock"]:
+            raise HTTPException(status_code=409,
+                                detail=f"Out of stock: {prod['title']} (only {prod['stock']} left)")
+        for g in prod.get("optionGroups", []):
+            for label, qty in need["options"].get(g["name"], {}).items():
+                opt = next((o for o in g["options"] if o["label"] == label), None)
+                if opt and opt.get("stock") is not None and qty > opt["stock"]:
+                    raise HTTPException(status_code=409,
+                                        detail=f"Out of stock: {prod['title']} — {g['name']} {label} (only {opt['stock']} left)")
+
+    # Decrement stock
+    for pid, need in demand.items():
+        prod = prod_cache[pid]
+        set_doc = {}
+        if prod.get("stock") is not None:
+            set_doc["stock"] = prod["stock"] - need["product_qty"]
+        groups = prod.get("optionGroups", [])
+        changed = False
+        for g in groups:
+            for o in g["options"]:
+                q = need["options"].get(g["name"], {}).get(o["label"])
+                if q and o.get("stock") is not None:
+                    o["stock"] = o["stock"] - q
+                    changed = True
+        if changed:
+            set_doc["optionGroups"] = groups
+        if set_doc:
+            await db.products.update_one({"product_id": pid}, {"$set": set_doc})
 
     window = body.acceptanceWindowMinutes or store.get("acceptanceWindowMinutes", DEFAULT_WINDOW_MIN)
     order_id = new_id("ord")
@@ -714,22 +779,147 @@ async def raise_dispute(order_id: str, body: DisputeIn, email: str = Query(...))
 
 
 # ======================= Subscription (MOCKED checkout) =======================
+# ======================= Subscription (real Razorpay Subscriptions) =======================
+PRO_MONTHLY_AMOUNT = int(os.environ.get("MARKETO_PRO_MONTHLY_PRICE", "199"))
+PRO_YEARLY_AMOUNT = int(os.environ.get("MARKETO_PRO_YEARLY_PRICE", "999"))
+SUB_CURRENCY = "INR"
+_PLAN_SPECS = {
+    "monthly": {"period": "monthly", "interval": 1, "amount": PRO_MONTHLY_AMOUNT, "total_count": 120},
+    "yearly": {"period": "yearly", "interval": 1, "amount": PRO_YEARLY_AMOUNT, "total_count": 10},
+}
+
+
+def platform_rp_client():
+    kid = os.environ.get("RAZORPAY_PLATFORM_KEY_ID")
+    ksec = os.environ.get("RAZORPAY_PLATFORM_KEY_SECRET")
+    if not kid or not ksec:
+        raise HTTPException(status_code=503, detail="Platform billing is not configured yet")
+    return razorpay.Client(auth=(kid, ksec)), kid
+
+
+async def ensure_plan(rc, interval):
+    spec = _PLAN_SPECS[interval]
+    existing = await db.platform_plans.find_one({"interval": interval, "amount": spec["amount"]}, {"_id": 0})
+    if existing:
+        return existing["plan_id"]
+    plan = await asyncio.to_thread(rc.plan.create, {
+        "period": spec["period"], "interval": spec["interval"],
+        "item": {"name": f"{PREMIUM_TIER} ({interval})", "amount": spec["amount"] * 100, "currency": SUB_CURRENCY},
+    })
+    await db.platform_plans.update_one({"interval": interval, "amount": spec["amount"]},
+                                       {"$set": {"plan_id": plan["id"]}}, upsert=True)
+    return plan["id"]
+
+
 @api.get("/subscription")
 async def get_subscription(user=Depends(get_current_user)):
-    return {"subscriptionStatus": user.get("subscriptionStatus", "inactive"),
-            "premiumTier": PREMIUM_TIER, "freeTier": FREE_TIER}
+    status = await effective_sub_status(user)
+    return {
+        "subscriptionStatus": status,
+        "premiumTier": PREMIUM_TIER, "freeTier": FREE_TIER,
+        "plans": {"monthly": PRO_MONTHLY_AMOUNT, "yearly": PRO_YEARLY_AMOUNT},
+        "currency": SUB_CURRENCY,
+        "billingConfigured": bool(os.environ.get("RAZORPAY_PLATFORM_KEY_ID")),
+        "subscriptionId": user.get("subscriptionId"),
+        "subscriptionInterval": user.get("subscriptionInterval"),
+        "subscriptionExpiresAt": user.get("subscriptionExpiresAt"),
+    }
 
 
-@api.post("/subscription/checkout")
-async def subscription_checkout(user=Depends(get_current_user)):
-    """MOCKED: real deployment would open a Razorpay subscription checkout for the platform account."""
-    return {"mock": True, "message": f"Mock checkout for {PREMIUM_TIER}. Confirm to simulate the webhook.",
-            "premiumTier": PREMIUM_TIER}
+@api.post("/subscription/create")
+async def subscription_create(body: SubCreateIn, user=Depends(get_current_user)):
+    if body.interval not in _PLAN_SPECS:
+        raise HTTPException(status_code=400, detail="interval must be monthly or yearly")
+    rc, kid = platform_rp_client()
+    spec = _PLAN_SPECS[body.interval]
+    # Preferred: real auto-recurring Razorpay Subscription (requires Subscriptions enabled on the account)
+    try:
+        plan_id = await ensure_plan(rc, body.interval)
+        sub = await asyncio.to_thread(rc.subscription.create, {
+            "plan_id": plan_id, "total_count": spec["total_count"], "customer_notify": 1,
+            "notes": {"user_id": user["user_id"], "email": user["email"]},
+        })
+        await db.users.update_one({"user_id": user["user_id"]},
+                                  {"$set": {"subscriptionId": sub["id"], "subscriptionInterval": body.interval}})
+        return {"mode": "subscription", "subscriptionId": sub["id"], "keyId": kid, "tier": PREMIUM_TIER,
+                "amount": spec["amount"], "currency": SUB_CURRENCY, "interval": body.interval}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.warning(f"Razorpay Subscriptions unavailable ({type(e).__name__}); using one-time order fallback")
+
+    # Fallback: one-time Order that grants a Pro period on payment (works when Subscriptions isn't enabled)
+    try:
+        order = await asyncio.to_thread(rc.order.create, {
+            "amount": spec["amount"] * 100, "currency": SUB_CURRENCY, "payment_capture": 1,
+            "notes": {"user_id": user["user_id"], "kind": "marketo_pro", "interval": body.interval},
+        })
+    except Exception as e:
+        logger.error(f"one-time pro order failed: {type(e).__name__}: {e!r}")
+        raise HTTPException(status_code=502, detail="Could not start payment")
+    await db.users.update_one({"user_id": user["user_id"]},
+                              {"$set": {"proOrderId": order["id"], "proOrderInterval": body.interval}})
+    return {"mode": "onetime", "orderId": order["id"], "keyId": kid, "tier": PREMIUM_TIER,
+            "amount": spec["amount"], "currency": SUB_CURRENCY, "interval": body.interval}
+
+
+@api.post("/subscription/verify-payment")
+async def verify_payment(body: PayVerifyIn, user=Depends(get_current_user)):
+    rc, kid = platform_rp_client()
+    if user.get("proOrderId") != body.razorpay_order_id:
+        raise HTTPException(status_code=400, detail="Unknown order")
+    try:
+        rc.utility.verify_payment_signature({
+            "razorpay_order_id": body.razorpay_order_id,
+            "razorpay_payment_id": body.razorpay_payment_id,
+            "razorpay_signature": body.razorpay_signature,
+        })
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid payment signature")
+    interval = user.get("proOrderInterval", "monthly")
+    days = 365 if interval == "yearly" else 30
+    expires = now() + timedelta(days=days)
+    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {
+        "subscriptionStatus": "active", "subscriptionExpiresAt": iso(expires),
+        "subscriptionInterval": interval,
+    }})
+    return {"subscriptionStatus": "active", "expiresAt": iso(expires)}
+
+
+@api.post("/webhooks/razorpay-subscription")
+async def razorpay_subscription_webhook(request: Request):
+    payload = await request.body()
+    signature = request.headers.get("X-Razorpay-Signature", "")
+    secret = os.environ.get("RAZORPAY_SUBSCRIPTION_WEBHOOK_SECRET")
+    if secret:
+        try:
+            razorpay.Client(auth=("", "")).utility.verify_webhook_signature(payload.decode(), signature, secret)
+        except Exception:
+            raise HTTPException(status_code=400, detail="Invalid signature")
+    try:
+        data = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid payload")
+    event = data.get("event", "")
+    entity = (((data.get("payload") or {}).get("subscription") or {}).get("entity") or {})
+    sub_id = entity.get("id")
+    if not sub_id:
+        return {"status": "ignored"}
+    user = await db.users.find_one({"subscriptionId": sub_id})
+    if not user:
+        return {"status": "ignored"}
+    active_events = ("subscription.activated", "subscription.charged", "subscription.resumed", "subscription.authenticated")
+    inactive_events = ("subscription.halted", "subscription.cancelled", "subscription.completed", "subscription.paused")
+    new_status = "active" if event in active_events else ("inactive" if event in inactive_events else None)
+    if new_status:
+        await db.users.update_one({"user_id": user["user_id"]},
+                                  {"$set": {"subscriptionStatus": new_status, "subscriptionEvent": event}})
+    return {"status": "ok", "event": event}
 
 
 @api.post("/subscription/simulate")
 async def subscription_simulate(body: SubSimIn, user=Depends(get_current_user)):
-    """MOCKED webhook: simulates payment success/cancel updating subscriptionStatus."""
+    """TEST-ONLY: simulate the subscription webhook outcome without a real charge."""
     if body.status not in ("active", "inactive"):
         raise HTTPException(status_code=400, detail="status must be active or inactive")
     await db.users.update_one({"user_id": user["user_id"]},
