@@ -16,13 +16,15 @@ from typing import List, Optional, Dict
 
 import httpx
 import razorpay
-from fastapi import FastAPI, APIRouter, Request, Response, HTTPException, Depends, Query
+from fastapi import FastAPI, APIRouter, Request, Response, HTTPException, Depends, Query, UploadFile, File
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel, EmailStr, Field
 
 import security
 import email_service
+import storage
+import route_service
 
 # ---------- DB ----------
 client = AsyncIOMotorClient(os.environ["MONGO_URL"])
@@ -94,12 +96,24 @@ class GoogleSessionIn(BaseModel):
 class StoreIn(BaseModel):
     name: str
     slug: str
+    bio: str = ""
     acceptanceWindowMinutes: int = DEFAULT_WINDOW_MIN
 
 
 class StoreUpdateIn(BaseModel):
     name: Optional[str] = None
+    bio: Optional[str] = None
     acceptanceWindowMinutes: Optional[int] = None
+
+
+class RouteOnboardIn(BaseModel):
+    legal_business_name: str = Field(min_length=3, max_length=200)
+    contact_name: str = Field(min_length=3, max_length=200)
+    phone: str = Field(min_length=8, max_length=15)
+    business_type: str = "individual"
+    beneficiary_name: str = ""
+    account_number: str = ""
+    ifsc: str = ""
 
 
 class RazorpayIn(BaseModel):
@@ -179,6 +193,7 @@ def public_user(u: dict) -> dict:
         "role": u.get("role", "seller"), "authProvider": u.get("authProvider", "password"),
         "subscriptionStatus": u.get("subscriptionStatus", "inactive"),
         "picture": u.get("picture"),
+        "avatar": u.get("avatar"),
     }
 
 
@@ -362,7 +377,7 @@ async def create_store(body: StoreIn, user=Depends(get_current_user)):
         raise HTTPException(status_code=400, detail="You already have a store")
     doc = {
         "store_id": new_id("store"), "sellerId": user["user_id"], "name": body.name,
-        "slug": slug, "acceptanceWindowMinutes": body.acceptanceWindowMinutes,
+        "slug": slug, "bio": body.bio, "acceptanceWindowMinutes": body.acceptanceWindowMinutes,
         "created_at": iso(now()),
     }
     await db.stores.insert_one(doc)
@@ -377,6 +392,10 @@ async def my_store(user=Depends(get_current_user)):
         return None
     rp = await db.seller_gateways.find_one({"sellerId": user["user_id"]}, {"_id": 0})
     store["razorpayConnected"] = bool(rp)
+    route = await db.seller_routes.find_one({"sellerId": user["user_id"]}, {"_id": 0})
+    store["routeConnected"] = bool(route)
+    store["routeStatus"] = route.get("status") if route else None
+    store["routeMode"] = route.get("mode") if route else None
     return store
 
 
@@ -413,11 +432,115 @@ async def public_shop(slug: str):
     ).to_list(500)
     sub_status = await effective_sub_status(seller) if seller else "inactive"
     return {
-        "store": {"name": store["name"], "slug": store["slug"]},
+        "store": {
+            "name": store["name"], "slug": store["slug"], "bio": store.get("bio", ""),
+        },
+        "seller": {
+            "name": seller.get("name") if seller else None,
+            "avatar": seller.get("avatar") if seller else None,
+        },
         "products": products,
         "showAds": sub_status != "active",
         "tier": PREMIUM_TIER if sub_status == "active" else FREE_TIER,
     }
+
+
+# ======================= Uploads / files =======================
+ALLOWED_IMG_EXT = {"jpg", "jpeg", "png", "gif", "webp"}
+
+
+@api.post("/uploads/image")
+async def upload_image(file: UploadFile = File(...), kind: str = Query("product"),
+                       user=Depends(get_current_user)):
+    ext = (file.filename or "").rsplit(".", 1)[-1].lower() if "." in (file.filename or "") else ""
+    if ext not in ALLOWED_IMG_EXT:
+        raise HTTPException(status_code=400, detail="Only JPG, PNG, GIF or WEBP images are allowed")
+    data = await file.read()
+    if len(data) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Image must be under 5MB")
+    content_type = file.content_type or storage.MIME_TYPES.get(ext, "application/octet-stream")
+    path = storage.build_path(user["user_id"], file.filename or f"img.{ext}")
+    try:
+        result = await asyncio.to_thread(storage.put_object, path, data, content_type)
+    except Exception as e:
+        logger.error(f"upload failed: {e}")
+        raise HTTPException(status_code=502, detail="Upload failed, please try again")
+    stored = result.get("path", path)
+    await db.files.insert_one({
+        "id": new_id("file"), "storage_path": stored, "content_type": content_type,
+        "sellerId": user["user_id"], "size": result.get("size"), "is_deleted": False,
+        "created_at": iso(now()),
+    })
+    if kind == "avatar":
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"avatar": stored}})
+    return {"path": stored, "url": f"/api/files/{stored}"}
+
+
+@api.get("/files/{path:path}")
+async def serve_file(path: str):
+    rec = await db.files.find_one({"storage_path": path, "is_deleted": False})
+    if not rec:
+        raise HTTPException(status_code=404, detail="File not found")
+    try:
+        data, content_type = await asyncio.to_thread(storage.get_object, path)
+    except Exception:
+        raise HTTPException(status_code=404, detail="File not found")
+    return Response(content=data, media_type=rec.get("content_type") or content_type,
+                    headers={"Cache-Control": "public, max-age=86400"})
+
+
+# ======================= Seller Route (Razorpay Partner) =======================
+def _route_public(route: dict) -> dict:
+    return {
+        "connected": True,
+        "mode": route.get("mode"),
+        "status": route.get("status"),
+        "accountIdLast4": (route.get("account_id") or "")[-4:],
+        "beneficiaryName": route.get("beneficiary_name"),
+        "bankLast4": (route.get("account_number") or "")[-4:] if route.get("account_number") else None,
+    }
+
+
+@api.post("/seller/route/onboard")
+async def route_onboard(body: RouteOnboardIn, user=Depends(get_current_user)):
+    store = await get_my_store(user)
+    if not store:
+        raise HTTPException(status_code=400, detail="Create your shop handle first")
+    payload = {
+        "email": user["email"], "phone": body.phone, "type": "route",
+        "reference_id": store["slug"], "legal_business_name": body.legal_business_name,
+        "business_type": body.business_type, "contact_name": body.contact_name,
+        "profile": {"category": "ecommerce", "subcategory": "online_marketplace"},
+    }
+    result = await asyncio.to_thread(route_service.create_linked_account, payload)
+    if result.get("mode") == "error":
+        raise HTTPException(status_code=502, detail=result.get("detail") or "Could not onboard seller")
+    doc = {
+        "sellerId": user["user_id"], "storeSlug": store["slug"],
+        "account_id": result["account_id"], "mode": result["mode"], "status": result["status"],
+        "legal_business_name": body.legal_business_name, "contact_name": body.contact_name,
+        "phone": body.phone, "beneficiary_name": body.beneficiary_name,
+        "account_number_enc": security.encrypt_secret(body.account_number) if body.account_number else None,
+        "account_number": body.account_number,  # kept only for last4 display
+        "ifsc": body.ifsc, "updated_at": iso(now()),
+    }
+    await db.seller_routes.update_one({"sellerId": user["user_id"]}, {"$set": doc}, upsert=True)
+    saved = await db.seller_routes.find_one({"sellerId": user["user_id"]}, {"_id": 0})
+    return _route_public(saved)
+
+
+@api.get("/seller/route")
+async def get_route(user=Depends(get_current_user)):
+    route = await db.seller_routes.find_one({"sellerId": user["user_id"]}, {"_id": 0})
+    if not route:
+        return {"connected": False}
+    return _route_public(route)
+
+
+@api.delete("/seller/route")
+async def disconnect_route(user=Depends(get_current_user)):
+    await db.seller_routes.delete_one({"sellerId": user["user_id"]})
+    return {"connected": False}
 
 
 # ======================= Seller gateway =======================
@@ -591,22 +714,27 @@ async def create_order(body: OrderIn):
         "razorpayOrderId": None, "razorpayKeyId": None, "mockPayment": False, "created_at": iso(now()),
     }
 
-    gateway = await db.seller_gateways.find_one({"sellerId": store["sellerId"]})
+    route = await db.seller_routes.find_one({"sellerId": store["sellerId"]})
+    rc, plat_kid, _ = route_service.platform_client()
     rp_order_id = None
     rp_key_id = None
-    if gateway:
+    if route and route.get("mode") == "razorpay" and route.get("account_id") and rc:
         try:
-            key_id = gateway["key_id"]
-            secret = security.decrypt_secret(gateway["key_secret_enc"])
-            rc = razorpay.Client(auth=(key_id, secret))
-            rp = rc.order.create({"amount": int(round(total * 100)), "currency": "INR",
-                                  "receipt": order_id[:40], "payment_capture": 1})
+            amount_paise = int(round(total * 100))
+            rp = await asyncio.to_thread(rc.order.create, {
+                "amount": amount_paise, "currency": "INR", "payment_capture": 1,
+                "receipt": order_id[:40],
+                "transfers": [{
+                    "account": route["account_id"], "amount": amount_paise, "currency": "INR",
+                    "on_hold": 0, "notes": {"platform": "Marketo", "storeSlug": store["slug"]},
+                }],
+            })
             rp_order_id = rp["id"]
-            rp_key_id = key_id
+            rp_key_id = plat_kid
             doc["razorpayOrderId"] = rp_order_id
             doc["razorpayKeyId"] = rp_key_id
         except Exception as e:
-            logger.error(f"Razorpay order creation failed: {e}")
+            logger.error(f"Razorpay Route order creation failed: {e}")
             doc["mockPayment"] = True
     else:
         doc["mockPayment"] = True
@@ -626,16 +754,21 @@ async def create_order(body: OrderIn):
 
 
 @api.get("/orders")
-async def list_orders(status: Optional[str] = Query(None), user=Depends(get_current_user)):
+async def list_orders(status: Optional[str] = Query(None),
+                      page: int = Query(1, ge=1), limit: int = Query(10, ge=1, le=100),
+                      user=Depends(get_current_user)):
     q = {"sellerId": user["user_id"]}
     if status:
         q["status"] = status
-    orders = await db.orders.find(q, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    total = await db.orders.count_documents(q)
+    skip = (page - 1) * limit
+    orders = await db.orders.find(q, {"_id": 0}).sort("created_at", -1).skip(skip).limit(limit).to_list(limit)
     out = []
     for o in orders:
         o = await finalize_if_expired(o)
         out.append(sanitize_order(o))
-    return out
+    return {"orders": out, "total": total, "page": page, "limit": limit,
+            "pages": max(1, (total + limit - 1) // limit)}
 
 
 @api.get("/orders/{order_id}")
@@ -953,6 +1086,8 @@ async def seed():
     await db.orders.create_index("razorpayOrderId")
     await db.password_reset_tokens.create_index("expires_at", expireAfterSeconds=0)
     await db.user_sessions.create_index("session_token")
+    await db.seller_routes.create_index("sellerId", unique=True)
+    await db.files.create_index("storage_path")
 
     async def ensure_seller(email, password, name, slug, store_name):
         u = await db.users.find_one({"email": email})
@@ -975,6 +1110,10 @@ async def seed():
                                 "Marketo Owner", "demo-store", "Demo Store")
     await ensure_seller("seller2@marketo-demo.com", "Seller2@2026", "Artisan Seller",
                         "artisan-shop", "Artisan Shop")
+    await db.stores.update_one({"slug": "demo-store", "bio": {"$exists": False}},
+                               {"$set": {"bio": "Small-batch pantry goods and everyday basics, packed and shipped by hand."}})
+    await db.stores.update_one({"slug": "artisan-shop", "bio": {"$exists": False}},
+                               {"$set": {"bio": "Handmade ceramics and textiles from a tiny home studio."}})
 
     if await db.products.count_documents({"storeSlug": "demo-store"}) == 0:
         await db.products.insert_many([
@@ -995,6 +1134,11 @@ async def seed():
 
 @app.on_event("startup")
 async def on_startup():
+    try:
+        await asyncio.to_thread(storage.init_storage)
+        logger.info("Object storage initialized")
+    except Exception as e:
+        logger.error(f"storage init failed: {e}")
     try:
         await seed()
         logger.info("Marketo startup seed complete")

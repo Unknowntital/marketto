@@ -8,6 +8,7 @@ import Register from "@/pages/Register";
 import ForgotPassword from "@/pages/ForgotPassword";
 import ResetPassword from "@/pages/ResetPassword";
 import Dashboard from "@/pages/Dashboard";
+import Onboarding from "@/pages/Onboarding";
 import OrderDetail from "@/pages/OrderDetail";
 import Shop from "@/pages/Shop";
 import BuyerOrder from "@/pages/BuyerOrder";
@@ -38,6 +39,7 @@ function AppRoutes() {
       <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/reset-password" element={<ResetPassword />} />
       <Route path="/dashboard" element={<Protected><Dashboard /></Protected>} />
+      <Route path="/onboarding" element={<Protected><Onboarding /></Protected>} />
       <Route path="/orders/:orderId" element={<Protected><OrderDetail /></Protected>} />
       <Route path="/order/:orderId" element={<BuyerOrder />} />
       <Route path="/:storeSlug" element={<Shop />} />
